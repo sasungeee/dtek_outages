@@ -11,25 +11,38 @@ class ScheduleTimeline extends StatelessWidget {
   Color _statusColor(SlotStatus s, ColorScheme scheme) {
     switch (s) {
       case SlotStatus.yes:
-        return Colors.white;
+        // м’який приглушений зелений
+        return const Color(0xFF3D6B4F);
       case SlotStatus.no:
-        return const Color(0xFF4A4A4A);
+        // глибокий темно-червоний / бордовий
+        return const Color(0xFF8B3A3A);
       case SlotStatus.maybe:
-        return const Color(0xFF9E9E9E);
+        // теплий приглушений бурштин
+        return const Color(0xFF8A6D2F);
       case SlotStatus.first:
+        // темніший червоний (перші 30 хв)
+        return const Color(0xFF6B2E2E);
       case SlotStatus.second:
-        return const Color(0xFF6B6B6B);
+        // приглушений теракотовий (другі 30 хв)
+        return const Color(0xFF7A4A2A);
       case SlotStatus.mfirst:
+        return const Color(0xFF7A5C4A);
       case SlotStatus.msecond:
-        return const Color(0xFFB0B0B0);
+        return const Color(0xFF8A6A4A);
       case SlotStatus.unknown:
         return scheme.surfaceContainerHighest;
     }
   }
 
   Color _statusFg(SlotStatus s) {
-    if (s == SlotStatus.yes) return Colors.black87;
-    return Colors.white;
+    // майже завжди світлий текст — краще читається на темних приглушених фонах
+    switch (s) {
+      case SlotStatus.yes:
+      case SlotStatus.maybe:
+        return const Color(0xFFE8F0E8);
+      default:
+        return const Color(0xFFF0E8E8);
+    }
   }
 
   @override
@@ -39,8 +52,8 @@ class ScheduleTimeline extends StatelessWidget {
     final title = day.isToday
         ? 'Сьогодні · $dateLabel'
         : day.isTomorrow
-            ? 'Завтра · $dateLabel'
-            : dateLabel;
+        ? 'Завтра · $dateLabel'
+        : dateLabel;
 
     return Card(
       elevation: 0,
@@ -132,7 +145,7 @@ class ScheduleTimeline extends StatelessWidget {
                   color: bg,
                   borderRadius: BorderRadius.circular(6),
                   border: Border.all(
-                    color: scheme.outlineVariant.withValues(alpha: 0.5),
+                    color: scheme.outlineVariant.withValues(alpha: 0.4),
                   ),
                 ),
                 alignment: Alignment.center,
