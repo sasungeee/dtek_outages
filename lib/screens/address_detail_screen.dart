@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/address.dart';
 import '../models/schedule.dart';
 import '../services/dtek_api_service.dart';
-import '../services/notification_service.dart';
+import '../services/pinned_schedule_service.dart';
 import '../widgets/schedule_timeline.dart';
 import '../widgets/status_banner.dart';
 
@@ -46,12 +46,8 @@ class _AddressDetailScreenState extends State<AddressDetailScreen> {
         _loading = false;
       });
 
-      // Плануємо сповіщення за 15 хвилин до відключень
-      await NotificationService().scheduleOutageReminders(
-        addressName: widget.address.shortName,
-        today: result.today,
-        tomorrow: result.tomorrow,
-      );
+      // Notifications and widget belong only to the pinned address.
+      await PinnedScheduleService.publish(widget.address, result);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -64,11 +60,10 @@ class _AddressDetailScreenState extends State<AddressDetailScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final a = widget.address;
-
+    final address = widget.address;
     return Scaffold(
       appBar: AppBar(
-        title: Text(a.shortName),
+        title: Text(address.shortName),
         actions: [
           IconButton(
             tooltip: 'Оновити',
@@ -88,77 +83,73 @@ class _AddressDetailScreenState extends State<AddressDetailScreen> {
                 ],
               )
             : _error != null && _result == null
-            ? ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.all(24),
-                children: [
-                  const SizedBox(height: 60),
-                  Icon(
-                    Icons.cloud_off,
-                    size: 48,
-                    color: theme.colorScheme.error,
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    _error!,
-                    textAlign: TextAlign.center,
-                    style: theme.textTheme.bodyLarge,
-                  ),
-                  const SizedBox(height: 16),
-                  Center(
-                    child: FilledButton(
-                      onPressed: _load,
-                      child: const Text('Спробувати знову'),
-                    ),
-                  ),
-                ],
-              )
-            : ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.all(16),
-                children: [
-                  // Address header
-                  Text(
-                    a.displayName,
-                    style: theme.textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  if (_result?.primaryGroup != null) ...[
-                    const SizedBox(height: 6),
-                    Text(
-                      'Черга: ${_result!.groups.join(', ')}',
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: theme.colorScheme.primary,
-                        fontWeight: FontWeight.w500,
+                ? ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.all(24),
+                    children: [
+                      const SizedBox(height: 60),
+                      Icon(
+                        Icons.cloud_off,
+                        size: 48,
+                        color: theme.colorScheme.error,
                       ),
-                    ),
-                  ],
-                  const SizedBox(height: 16),
-
-                  if (_result != null) ...[
-                    StatusBanner(reason: _result!.reason),
-                    const SizedBox(height: 16),
-                    ScheduleTimeline(day: _result!.today),
-                    const SizedBox(height: 12),
-                    ScheduleTimeline(day: _result!.tomorrow),
-                  ],
-
-                  if (_loading)
-                    const Padding(
-                      padding: EdgeInsets.only(top: 24),
-                      child: Center(
-                        child: SizedBox(
-                          width: 24,
-                          height: 24,
-                          child: CircularProgressIndicator(strokeWidth: 2),
+                      const SizedBox(height: 16),
+                      Text(
+                        _error!,
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.bodyLarge,
+                      ),
+                      const SizedBox(height: 16),
+                      Center(
+                        child: FilledButton(
+                          onPressed: _load,
+                          child: const Text('Спробувати знову'),
                         ),
                       ),
-                    ),
-
-                  const SizedBox(height: 24),
-                ],
-              ),
+                    ],
+                  )
+                : ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.all(16),
+                    children: [
+                      Text(
+                        address.displayName,
+                        style: theme.textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      if (_result?.primaryGroup != null) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          'Черга: ${_result!.groups.join(', ')}',
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: theme.colorScheme.primary,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 16),
+                      if (_result != null) ...[
+                        StatusBanner(reason: _result!.reason),
+                        const SizedBox(height: 16),
+                        ScheduleTimeline(day: _result!.today),
+                        const SizedBox(height: 12),
+                        ScheduleTimeline(day: _result!.tomorrow),
+                      ],
+                      if (_loading)
+                        const Padding(
+                          padding: EdgeInsets.only(top: 24),
+                          child: Center(
+                            child: SizedBox(
+                              width: 24,
+                              height: 24,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                          ),
+                        ),
+                      const SizedBox(height: 24),
+                    ],
+                  ),
       ),
     );
   }

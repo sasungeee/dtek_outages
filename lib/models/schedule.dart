@@ -1,33 +1,110 @@
-/// Status of a 1-hour slot (matches DTEK time_type keys).
+/// Status of a one-hour DTEK schedule slot.
 enum SlotStatus {
-  yes, // Світло є
-  no, // Світла немає
-  maybe, // Можливо відключення
-  first, // Світла не буде перші 30 хв.
-  second, // Світла не буде другі 30 хв
-  mfirst, // Світла можливо не буде перші 30 хв.
-  msecond, // Світла можливо не буде другі 30 хв
+  yes,
+  no,
+  maybe,
+  first,
+  second,
+  mfirst,
+  msecond,
   unknown;
 
-  static SlotStatus fromString(String? s) {
-    switch (s?.toLowerCase()) {
-      case 'yes':
-        return SlotStatus.yes;
-      case 'no':
-        return SlotStatus.no;
-      case 'maybe':
-        return SlotStatus.maybe;
-      case 'first':
-        return SlotStatus.first;
-      case 'second':
-        return SlotStatus.second;
-      case 'mfirst':
-        return SlotStatus.mfirst;
-      case 'msecond':
-        return SlotStatus.msecond;
-      default:
-        return SlotStatus.unknown;
+  /// DTEK sometimes returns values with extra whitespace or formatting.
+  /// Normalize those values before mapping them so valid half-hour states
+  /// are not silently rendered as unknown (dark) slots.
+  static SlotStatus fromString(String? value) {
+    if (value == null) return SlotStatus.unknown;
+
+    final raw = value.trim().toLowerCase();
+    final normalized = raw.replaceAll(RegExp(r'[^a-zа-яіїєґ0-9]'), '');
+    if (normalized.isEmpty || normalized == '?' || normalized == 'null') {
+      return SlotStatus.unknown;
     }
+
+    // Check the more specific values before the generic ones.
+    if (normalized == 'mfirst' ||
+        (normalized.contains('first') &&
+            (normalized.contains('maybe') || normalized.contains('possible'))) ||
+        normalized.contains('maybefirst') ||
+        normalized.contains('possiblefirst') ||
+        normalized.contains('mfirsthalf') ||
+        normalized.contains('firsthalfmaybe') ||
+        normalized.contains('first30maybe')) {
+      return SlotStatus.mfirst;
+    }
+    if (normalized == 'msecond' ||
+        (normalized.contains('second') &&
+            (normalized.contains('maybe') || normalized.contains('possible'))) ||
+        normalized.contains('maybesecond') ||
+        normalized.contains('possiblesecond') ||
+        normalized.contains('msecondhalf') ||
+        normalized.contains('secondhalfmaybe') ||
+        normalized.contains('second30maybe')) {
+      return SlotStatus.msecond;
+    }
+    if (normalized == 'first' ||
+        normalized == 'firsthalf' ||
+        normalized == 'offfirsthalf' ||
+        normalized == 'outagefirsthalf' ||
+        normalized == 'first30' ||
+        normalized == 'firsthalfoutage' ||
+        normalized.endsWith('statusfirst')) {
+      return SlotStatus.first;
+    }
+    if (normalized == 'second' ||
+        normalized == 'secondhalf' ||
+        normalized == 'offsecondhalf' ||
+        normalized == 'outagesecondhalf' ||
+        normalized == 'second30' ||
+        normalized == 'secondhalfoutage' ||
+        normalized.endsWith('statussecond')) {
+      return SlotStatus.second;
+    }
+    if (normalized == 'yes' ||
+        normalized == 'light' ||
+        normalized == 'on' ||
+        normalized == 'poweron') {
+      return SlotStatus.yes;
+    }
+    if (normalized == 'no' ||
+        normalized == 'off' ||
+        normalized == 'outage' ||
+        normalized == 'poweroff') {
+      return SlotStatus.no;
+    }
+    if (normalized == 'maybe' ||
+        normalized == 'possible' ||
+        normalized == 'potential') {
+      return SlotStatus.maybe;
+    }
+
+    // DTEK may return a decorated key instead of the bare time_type value.
+    // Recognize half-hour markers even when the API adds words such as
+    // `outage`, `half`, `30min`, or localized descriptions.
+    final isPossible = normalized.contains('maybe') ||
+        normalized.contains('possible') ||
+        normalized.contains('можлив') ||
+        normalized.contains('може');
+    final firstHalf = normalized.contains('first') ||
+        normalized.contains('перш') ||
+        normalized.contains('half1') ||
+        normalized.contains('1half') ||
+        normalized.contains('first30');
+    final secondHalf = normalized.contains('second') ||
+        normalized.contains('друг') ||
+        normalized.contains('half2') ||
+        normalized.contains('2half') ||
+        normalized.contains('second30');
+
+    if (firstHalf && isPossible) return SlotStatus.mfirst;
+    if (secondHalf && isPossible) return SlotStatus.msecond;
+    if (firstHalf) return SlotStatus.first;
+    if (secondHalf) return SlotStatus.second;
+    if (normalized.startsWith('slotstatus')) {
+      return fromString(normalized.substring('slotstatus'.length));
+    }
+
+    return SlotStatus.unknown;
   }
 
   String get label {
@@ -37,30 +114,30 @@ enum SlotStatus {
       case SlotStatus.no:
         return 'Світла немає';
       case SlotStatus.maybe:
-        return 'Можливо відключення';
+        return 'Можливе відключення';
       case SlotStatus.first:
         return 'Світла не буде перші 30 хв.';
       case SlotStatus.second:
-        return 'Світла не буде другі 30 хв';
+        return 'Світла не буде другі 30 хв.';
       case SlotStatus.mfirst:
         return 'Світла можливо не буде перші 30 хв.';
       case SlotStatus.msecond:
-        return 'Світла можливо не буде другі 30 хв';
+        return 'Світла можливо не буде другі 30 хв.';
       case SlotStatus.unknown:
         return 'Невідомо';
     }
   }
 
-  /// True if electricity is guaranteed (white on site).
+  /// True if electricity is guaranteed (white on the DTEK site).
   bool get hasLight => this == SlotStatus.yes;
 
-  /// True if definite or partial outage.
+  /// True if there is a definite or partial outage.
   bool get hasOutage =>
       this == SlotStatus.no ||
       this == SlotStatus.first ||
       this == SlotStatus.second;
 
-  /// Possible outage (grey-ish on site).
+  /// Possible outage (grey-ish on the DTEK site).
   bool get mayHaveOutage =>
       hasOutage ||
       this == SlotStatus.maybe ||
@@ -69,10 +146,10 @@ enum SlotStatus {
 }
 
 class TimeSlot {
-  final int index; // 1..24
-  final String label; // "00-01"
-  final String start; // "00:00"
-  final String end; // "01:00"
+  final int index;
+  final String label;
+  final String start;
+  final String end;
   final SlotStatus status;
 
   const TimeSlot({
@@ -91,7 +168,7 @@ class DaySchedule {
   final bool isAvailable;
   final String? emptyMessage;
   final List<TimeSlot> slots;
-  final String? updatedAt; // fact.update
+  final String? updatedAt;
 
   const DaySchedule({
     required this.date,
@@ -105,11 +182,10 @@ class DaySchedule {
 }
 
 class OutageReason {
-  /// Banner text shown at the top (HTML-ish plain text).
   final String message;
   final String? updateTimestamp;
   final bool isActiveOutage;
-  final String? cause; // e.g. планові ремонтні роботи
+  final String? cause;
   final String? startDate;
   final String? endDate;
   final bool isMultiGroup;

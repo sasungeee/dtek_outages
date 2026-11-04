@@ -8,40 +8,28 @@ class ScheduleTimeline extends StatelessWidget {
 
   const ScheduleTimeline({super.key, required this.day});
 
-  Color _statusColor(SlotStatus s, ColorScheme scheme) {
-    switch (s) {
-      case SlotStatus.yes:
-        // м’який приглушений зелений
-        return const Color(0xFF3D6B4F);
-      case SlotStatus.no:
-        // глибокий темно-червоний / бордовий
-        return const Color(0xFF8B3A3A);
-      case SlotStatus.maybe:
-        // теплий приглушений бурштин
-        return const Color(0xFF8A6D2F);
-      case SlotStatus.first:
-        // темніший червоний (перші 30 хв)
-        return const Color(0xFF6B2E2E);
-      case SlotStatus.second:
-        // приглушений теракотовий (другі 30 хв)
-        return const Color(0xFF7A4A2A);
-      case SlotStatus.mfirst:
-        return const Color(0xFF7A5C4A);
-      case SlotStatus.msecond:
-        return const Color(0xFF8A6A4A);
-      case SlotStatus.unknown:
-        return scheme.surfaceContainerHighest;
-    }
-  }
+  static const Color _lightColor = Color(0xFF27884A);
+  static const Color _outageColor = Color(0xFFCB3434);
+  static const Color _possibleColor = Color(0xFFC18A22);
+  static const Color _unknownColor = Color(0xFF68717D);
 
-  Color _statusFg(SlotStatus s) {
-    // майже завжди світлий текст — краще читається на темних приглушених фонах
-    switch (s) {
+  Color _statusColor(SlotStatus status) {
+    switch (status) {
       case SlotStatus.yes:
+        return _lightColor;
+      case SlotStatus.no:
+        return _outageColor;
       case SlotStatus.maybe:
-        return const Color(0xFFE8F0E8);
-      default:
-        return const Color(0xFFF0E8E8);
+      case SlotStatus.mfirst:
+      case SlotStatus.msecond:
+        return _possibleColor;
+      case SlotStatus.first:
+      case SlotStatus.second:
+        return _outageColor;
+      case SlotStatus.unknown:
+        // Unknown must never look like a real outage or disappear into
+        // the dark app background.
+        return _unknownColor;
     }
   }
 
@@ -52,8 +40,8 @@ class ScheduleTimeline extends StatelessWidget {
     final title = day.isToday
         ? 'Сьогодні · $dateLabel'
         : day.isTomorrow
-        ? 'Завтра · $dateLabel'
-        : dateLabel;
+            ? 'Завтра · $dateLabel'
+            : dateLabel;
 
     return Card(
       elevation: 0,
@@ -121,45 +109,62 @@ class ScheduleTimeline extends StatelessWidget {
 
   Widget _buildGrid(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        const crossAxisCount = 4;
-        return GridView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: crossAxisCount,
-            mainAxisSpacing: 6,
-            crossAxisSpacing: 6,
-            childAspectRatio: 1.6,
+    return GridView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 4,
+        mainAxisSpacing: 6,
+        crossAxisSpacing: 6,
+        childAspectRatio: 1.6,
+      ),
+      itemCount: day.slots.length,
+      itemBuilder: (context, i) {
+        final slot = day.slots[i];
+        return Tooltip(
+          // The enum name is intentionally included for troubleshooting:
+          // first/second must be rendered as two different half-hour colors.
+          message: '${slot.start}–${slot.end}\n${slot.status.label}'
+              '\nСтатус API: ${slot.status.name}',
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                CustomPaint(
+                  painter: _SlotBackgroundPainter(
+                    status: slot.status,
+                    lightColor: _lightColor,
+                    outageColor: _outageColor,
+                    possibleColor: _possibleColor,
+                    unknownColor: _unknownColor,
+                  ),
+                ),
+                Center(
+                  child: Text(
+                    slot.label,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                      shadows: [
+                        Shadow(color: Color(0x99000000), blurRadius: 3),
+                      ],
+                    ),
+                  ),
+                ),
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    border: Border.all(
+                      color: scheme.outlineVariant.withValues(alpha: 0.4),
+                    ),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                ),
+              ],
+            ),
           ),
-          itemCount: day.slots.length,
-          itemBuilder: (context, i) {
-            final slot = day.slots[i];
-            final bg = _statusColor(slot.status, scheme);
-            final fg = _statusFg(slot.status);
-            return Tooltip(
-              message: '${slot.start}–${slot.end}\n${slot.status.label}',
-              child: Container(
-                decoration: BoxDecoration(
-                  color: bg,
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(
-                    color: scheme.outlineVariant.withValues(alpha: 0.4),
-                  ),
-                ),
-                alignment: Alignment.center,
-                child: Text(
-                  slot.label,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: fg,
-                  ),
-                ),
-              ),
-            );
-          },
         );
       },
     );
@@ -169,15 +174,13 @@ class ScheduleTimeline extends StatelessWidget {
     final items = [
       (SlotStatus.yes, 'Світло є'),
       (SlotStatus.no, 'Світла немає'),
-      (SlotStatus.maybe, 'Можливо відкл.'),
-      (SlotStatus.first, 'Перші 30 хв'),
-      (SlotStatus.second, 'Другі 30 хв'),
+      (SlotStatus.maybe, 'Можливе відключення'),
     ];
     final scheme = Theme.of(context).colorScheme;
     return Wrap(
       spacing: 10,
       runSpacing: 6,
-      children: items.map((e) {
+      children: items.map((item) {
         return Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -185,16 +188,101 @@ class ScheduleTimeline extends StatelessWidget {
               width: 14,
               height: 14,
               decoration: BoxDecoration(
-                color: _statusColor(e.$1, scheme),
+                color: _statusColor(item.$1),
                 borderRadius: BorderRadius.circular(3),
                 border: Border.all(color: scheme.outlineVariant),
               ),
             ),
             const SizedBox(width: 4),
-            Text(e.$2, style: Theme.of(context).textTheme.labelSmall),
+            Text(item.$2, style: Theme.of(context).textTheme.labelSmall),
           ],
         );
       }).toList(),
     );
+  }
+}
+
+/// Paints each hour's background directly to the canvas. This avoids any
+/// layout ambiguity from nested Rows/Expanded and makes FIRST/SECOND exactly
+/// a 50/50 split of the 60-minute slot.
+class _SlotBackgroundPainter extends CustomPainter {
+  final SlotStatus status;
+  final Color lightColor;
+  final Color outageColor;
+  final Color possibleColor;
+  final Color unknownColor;
+
+  const _SlotBackgroundPainter({
+    required this.status,
+    required this.lightColor,
+    required this.outageColor,
+    required this.possibleColor,
+    required this.unknownColor,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final left = Rect.fromLTWH(0, 0, size.width / 2, size.height);
+    final right = Rect.fromLTWH(
+      size.width / 2,
+      0,
+      size.width - size.width / 2,
+      size.height,
+    );
+
+    Color fullColor;
+    Color? firstHalf;
+    Color? secondHalf;
+
+    switch (status) {
+      case SlotStatus.yes:
+        fullColor = lightColor;
+        break;
+      case SlotStatus.no:
+        fullColor = outageColor;
+        break;
+      case SlotStatus.maybe:
+        fullColor = possibleColor;
+        break;
+      case SlotStatus.first:
+        firstHalf = outageColor;
+        secondHalf = lightColor;
+        fullColor = outageColor;
+        break;
+      case SlotStatus.second:
+        firstHalf = lightColor;
+        secondHalf = outageColor;
+        fullColor = outageColor;
+        break;
+      case SlotStatus.mfirst:
+        firstHalf = possibleColor;
+        secondHalf = lightColor;
+        fullColor = possibleColor;
+        break;
+      case SlotStatus.msecond:
+        firstHalf = lightColor;
+        secondHalf = possibleColor;
+        fullColor = possibleColor;
+        break;
+      case SlotStatus.unknown:
+        fullColor = unknownColor;
+        break;
+    }
+
+    if (firstHalf != null && secondHalf != null) {
+      canvas.drawRect(left, Paint()..color = firstHalf);
+      canvas.drawRect(right, Paint()..color = secondHalf);
+    } else {
+      canvas.drawRect(Offset.zero & size, Paint()..color = fullColor);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _SlotBackgroundPainter oldDelegate) {
+    return oldDelegate.status != status ||
+        oldDelegate.lightColor != lightColor ||
+        oldDelegate.outageColor != outageColor ||
+        oldDelegate.possibleColor != possibleColor ||
+        oldDelegate.unknownColor != unknownColor;
   }
 }

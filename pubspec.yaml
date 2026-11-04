@@ -4,7 +4,8 @@ publish_to: 'none'
 version: 1.0.0+1
 
 environment:
-  sdk: '>=3.3.0 <4.0.0'
+  sdk: '>=3.10.0 <4.0.0'
+  flutter: '>=3.38.1'
 
 dependencies:
   flutter:
@@ -17,6 +18,10 @@ dependencies:
   collection: ^1.18.0
   flutter_local_notifications: ^18.0.1
   timezone: ^0.9.4
+  home_widget: ^0.10.0
+  package_info_plus: ^9.0.1
+  open_filex: ^4.7.0
+  crypto: ^3.0.7
 
 dev_dependencies:
   flutter_test:

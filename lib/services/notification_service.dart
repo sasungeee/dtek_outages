@@ -3,6 +3,7 @@ import 'package:timezone/data/latest.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
 
 import '../models/schedule.dart';
+import 'schedule_intervals.dart';
 
 class NotificationService {
   static final NotificationService _instance = NotificationService._();
@@ -12,13 +13,15 @@ class NotificationService {
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
 
+  static const int _firstReminderId = 2000;
+  static const int _lastReminderId = 2099;
+
   bool _initialized = false;
 
   Future<void> init() async {
     if (_initialized) return;
 
     tz.initializeTimeZones();
-    // Фіксуємо часовий пояс України (для більшості користувачів)
     tz.setLocalLocation(tz.getLocation('Europe/Kyiv'));
 
     const android = AndroidInitializationSettings('@mipmap/ic_launcher');
@@ -26,8 +29,6 @@ class NotificationService {
     const settings = InitializationSettings(android: android, iOS: ios);
 
     await _plugin.initialize(settings);
-
-    // Запит дозволу на Android 13+
     await _plugin
         .resolvePlatformSpecificImplementation<
             AndroidFlutterLocalNotificationsPlugin>()
@@ -36,55 +37,65 @@ class NotificationService {
     _initialized = true;
   }
 
+  Future<void> cancelOutageReminders() async {
+    await init();
+    for (var id = _firstReminderId; id <= _lastReminderId; id++) {
+      await _plugin.cancel(id);
+    }
+  }
+
   Future<void> scheduleOutageReminders({
     required String addressName,
     required DaySchedule today,
     required DaySchedule tomorrow,
   }) async {
     await init();
-    await _plugin.cancelAll(); // очищаємо старі
+    await cancelOutageReminders();
 
     final now = DateTime.now();
-    final candidates = <DateTime>[];
+    final outageStarts = findOutageStarts([today, tomorrow]);
+    final reminders = outageStarts
+        .map((interval) => interval.start.subtract(const Duration(minutes: 15)))
+        .where((time) => time.isAfter(now))
+        .toSet()
+        .toList()
+      ..sort();
 
-    void collect(DaySchedule day) {
-      if (!day.isAvailable) return;
-      for (final slot in day.slots) {
-        if (!slot.status.hasOutage && !slot.status.mayHaveOutage) continue;
+    final android = _plugin.resolvePlatformSpecificImplementation<
+        AndroidFlutterLocalNotificationsPlugin>();
+    var scheduleMode = AndroidScheduleMode.exactAllowWhileIdle;
 
-        final parts = slot.start.split(':');
-        final hour = int.parse(parts[0]);
-        final minute = int.parse(parts[1]);
-
-        final start = DateTime(
-          day.date.year,
-          day.date.month,
-          day.date.day,
-          hour,
-          minute,
-        );
-        final remindAt = start.subtract(const Duration(minutes: 15));
-
-        if (remindAt.isAfter(now)) {
-          candidates.add(remindAt);
-        }
+    try {
+      var canScheduleExact =
+          await android?.canScheduleExactNotifications() ?? true;
+      if (!canScheduleExact) {
+        await android?.requestExactAlarmsPermission();
+        canScheduleExact =
+            await android?.canScheduleExactNotifications() ?? false;
       }
+      if (!canScheduleExact) {
+        scheduleMode = AndroidScheduleMode.inexactAllowWhileIdle;
+      }
+    } catch (_) {
+      scheduleMode = AndroidScheduleMode.inexactAllowWhileIdle;
     }
 
-    collect(today);
-    collect(tomorrow);
+    final count = reminders.length
+        .clamp(0, _lastReminderId - _firstReminderId + 1)
+        .toInt();
+    for (var i = 0; i < count; i++) {
+      final when = reminders[i];
+      final interval = outageStarts.firstWhere(
+        (item) => item.start.subtract(const Duration(minutes: 15)).isAtSameMomentAs(when),
+      );
+      final isPossible = interval.state == ScheduleSegmentState.possible;
 
-    candidates.sort();
-    final toSchedule = candidates.take(5).toList(); // максимум 5 нагадувань
-
-    for (var i = 0; i < toSchedule.length; i++) {
-      final when = toSchedule[i];
       await _plugin.zonedSchedule(
-        i + 1,
-        'Скоро відключення',
-        'Через 15 хвилин можливе/буде відключення світла ($addressName)',
+        _firstReminderId + i,
+        isPossible ? 'Можливе відключення' : 'Скоро вимкнуть світло',
+        'Через 15 хвилин ${isPossible ? 'можливе' : 'заплановане'} відключення за адресою $addressName.',
         tz.TZDateTime.from(when, tz.local),
-        NotificationDetails(
+        const NotificationDetails(
           android: AndroidNotificationDetails(
             'outage_reminders',
             'Нагадування про відключення',
@@ -93,9 +104,9 @@ class NotificationService {
             priority: Priority.high,
             icon: '@mipmap/ic_launcher',
           ),
-          iOS: const DarwinNotificationDetails(),
+          iOS: DarwinNotificationDetails(),
         ),
-        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+        androidScheduleMode: scheduleMode,
         uiLocalNotificationDateInterpretation:
             UILocalNotificationDateInterpretation.absoluteTime,
       );
