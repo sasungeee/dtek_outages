@@ -1,19 +1,9 @@
+import 'package:timezone/timezone.dart' as tz;
+
 import '../models/schedule.dart';
+import 'kyiv_time.dart';
 
 enum ScheduleSegmentState { light, outage, possible, unknown }
-
-extension ScheduleSegmentStateX on ScheduleSegmentState {
-  bool get mayBeOutage =>
-      this == ScheduleSegmentState.outage ||
-      this == ScheduleSegmentState.possible;
-
-  String get storageValue => switch (this) {
-        ScheduleSegmentState.light => 'light',
-        ScheduleSegmentState.outage => 'outage',
-        ScheduleSegmentState.possible => 'possible',
-        ScheduleSegmentState.unknown => 'unknown',
-      };
-}
 
 class ScheduleInterval {
   final DateTime start;
@@ -42,7 +32,8 @@ List<ScheduleInterval> buildScheduleIntervals(DaySchedule day) {
     if (parts.length != 2) {
       throw FormatException('Некоректний час у графіку: $value');
     }
-    return DateTime(
+    return tz.TZDateTime(
+      kyiv,
       day.date.year,
       day.date.month,
       day.date.day,
@@ -59,8 +50,9 @@ List<ScheduleInterval> buildScheduleIntervals(DaySchedule day) {
 
   for (final slot in day.slots) {
     final start = parseTime(slot.start);
-    var end = parseTime(slot.end);
-    if (!end.isAfter(start)) end = end.add(const Duration(days: 1));
+    final end = slot.end == '00:00'
+        ? tz.TZDateTime(kyiv, day.date.year, day.date.month, day.date.day + 1)
+        : parseTime(slot.end);
 
     final duration = end.difference(start);
     final middle = start.add(
@@ -100,24 +92,20 @@ List<ScheduleInterval> buildScheduleIntervals(DaySchedule day) {
   }
 
   intervals.sort((a, b) => a.start.compareTo(b.start));
-  return intervals;
-}
-
-/// Returns the beginning of each continuous outage period, including
-/// possible outages, without generating duplicate reminders for adjacent slots.
-List<ScheduleInterval> findOutageStarts(Iterable<DaySchedule> days) {
-  final intervals = days.expand(buildScheduleIntervals).toList()
-    ..sort((a, b) => a.start.compareTo(b.start));
-
-  final starts = <ScheduleInterval>[];
-  ScheduleInterval? previous;
+  final merged = <ScheduleInterval>[];
   for (final interval in intervals) {
-    final isOutage = interval.state.mayBeOutage;
-    final previousWasContiguousOutage = previous != null &&
-        previous.state.mayBeOutage &&
-        previous.end.isAtSameMomentAs(interval.start);
-    if (isOutage && !previousWasContiguousOutage) starts.add(interval);
-    previous = interval;
+    final previous = merged.lastOrNull;
+    if (previous != null &&
+        previous.state == interval.state &&
+        previous.end.isAtSameMomentAs(interval.start)) {
+      merged[merged.length - 1] = ScheduleInterval(
+        start: previous.start,
+        end: interval.end,
+        state: interval.state,
+      );
+    } else {
+      merged.add(interval);
+    }
   }
-  return starts;
+  return merged;
 }

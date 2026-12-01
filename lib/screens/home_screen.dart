@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../models/address.dart';
-import '../services/pinned_schedule_service.dart';
+import '../services/schedule_service.dart';
 import '../services/storage_service.dart';
 import '../services/update_service.dart';
 import 'add_address_screen.dart';
@@ -39,14 +39,24 @@ class _HomeScreenState extends State<HomeScreen> {
         _addresses = list;
         _loading = false;
       });
-      unawaited(PinnedScheduleService.refresh(list));
+      unawaited(_syncSchedules(list));
     } catch (_) {
       if (!mounted) return;
       setState(() {
         _addresses = [];
         _loading = false;
       });
-      unawaited(PinnedScheduleService.refresh(const []));
+    }
+  }
+
+  Future<void> _syncSchedules(List<SavedAddress> addresses) async {
+    try {
+      final schedules = ScheduleService.instance;
+      await schedules.addressesChanged();
+      final pinned = addresses.where((address) => address.isPinned).firstOrNull;
+      if (pinned != null) await schedules.refresh(pinned);
+    } catch (error) {
+      debugPrint('Не вдалося оновити графік: $error');
     }
   }
 

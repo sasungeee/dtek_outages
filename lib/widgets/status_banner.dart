@@ -14,10 +14,10 @@ class StatusBanner extends StatelessWidget {
 
     final bg = isActive
         ? theme.colorScheme.errorContainer
-        : const Color(0xFF5C5A1E); // close to site olive
+        : const Color(0xFF654E00);
     final fg = isActive
         ? theme.colorScheme.onErrorContainer
-        : const Color(0xFFE8E6C8);
+        : const Color(0xFFFFE9A0);
 
     return Card(
       color: bg,

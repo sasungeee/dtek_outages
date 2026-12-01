@@ -1,9 +1,10 @@
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
-import 'package:intl/intl.dart';
+import 'package:timezone/timezone.dart' as tz;
 
 import '../models/schedule.dart';
+import 'kyiv_time.dart';
 
 class DtekApiException implements Exception {
   final String message;
@@ -23,6 +24,7 @@ class DtekApiService {
   late final Dio _dio;
   String? _csrfToken;
   DateTime? _csrfFetchedAt;
+  Future<void>? _sessionRequest;
   final Map<String, String> _cookies = {};
 
   static const msgNoBlackout =
@@ -36,19 +38,22 @@ class DtekApiService {
       'Ваш будинок має складну схему підключення — він під’єднаний до різних ліній електропередачі, через що квартири можуть відключатися за різними графіками';
 
   DtekApiService({Dio? dio}) {
-    _dio = dio ??
-        Dio(BaseOptions(
-          baseUrl: _baseUrl,
-          connectTimeout: const Duration(seconds: 25),
-          receiveTimeout: const Duration(seconds: 30),
-          followRedirects: true,
-          validateStatus: (s) => s != null && s < 500,
-          headers: {
-            'User-Agent':
-                'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
-            'Accept-Language': 'uk-UA,uk;q=0.9,en-US;q=0.8,en;q=0.7',
-          },
-        ));
+    _dio =
+        dio ??
+        Dio(
+          BaseOptions(
+            baseUrl: _baseUrl,
+            connectTimeout: const Duration(seconds: 25),
+            receiveTimeout: const Duration(seconds: 30),
+            followRedirects: true,
+            validateStatus: (s) => s != null && s < 500,
+            headers: {
+              'User-Agent':
+                  'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+              'Accept-Language': 'uk-UA,uk;q=0.9,en-US;q=0.8,en;q=0.7',
+            },
+          ),
+        );
   }
 
   void _captureCookies(Response resp) {
@@ -71,15 +76,21 @@ class DtekApiService {
     return _cookies.entries.map((e) => '${e.key}=${e.value}').join('; ');
   }
 
-  Future<void> _ensureSession({bool force = false}) async {
+  Future<void> _ensureSession({bool force = false}) {
+    if (_sessionRequest case final pending?) return pending;
+    final fetchedAt = _csrfFetchedAt;
     if (!force &&
         _csrfToken != null &&
-        _csrfFetchedAt != null &&
-        DateTime.now().difference(_csrfFetchedAt!) <
-            const Duration(minutes: 15)) {
-      return;
+        fetchedAt != null &&
+        DateTime.now().difference(fetchedAt) < const Duration(minutes: 15)) {
+      return Future.value();
     }
+    return _sessionRequest = _openSession().whenComplete(() {
+      _sessionRequest = null;
+    });
+  }
 
+  Future<void> _openSession() async {
     final resp = await _dio.get(
       _pagePath,
       options: Options(
@@ -101,7 +112,8 @@ class DtekApiService {
     }
 
     final html = resp.data as String;
-    final match = RegExp(r'csrf-token"\s+content="([^"]+)"').firstMatch(html) ??
+    final match =
+        RegExp(r'csrf-token"\s+content="([^"]+)"').firstMatch(html) ??
         RegExp(r"csrf-token'\s+content='([^']+)'").firstMatch(html);
     if (match == null) {
       // Possible WAF / captcha page
@@ -110,7 +122,9 @@ class DtekApiService {
           'Сайт ДТЕК тимчасово блокує запити (WAF). Спробуйте пізніше або з іншої мережі.',
         );
       }
-      throw DtekApiException('Не вдалося отримати CSRF-токен. Спробуйте пізніше.');
+      throw DtekApiException(
+        'Не вдалося отримати CSRF-токен. Спробуйте пізніше.',
+      );
     }
     _csrfToken = match.group(1);
     _csrfFetchedAt = DateTime.now();
@@ -151,7 +165,10 @@ class DtekApiService {
     }
 
     if (resp.statusCode != 200) {
-      final snippet = (resp.data?.toString() ?? '').replaceAll(RegExp(r'<[^>]+>'), ' ');
+      final snippet = (resp.data?.toString() ?? '').replaceAll(
+        RegExp(r'<[^>]+>'),
+        ' ',
+      );
       throw DtekApiException(
         'Помилка ДТЕК (${resp.statusCode}): ${snippet.trim().isEmpty ? 'невідома' : snippet.trim().substring(0, snippet.trim().length.clamp(0, 120))}',
         statusCode: resp.statusCode,
@@ -178,47 +195,37 @@ class DtekApiService {
     }
     final streets = map['streets'] as Map<String, dynamic>;
     return streets.map(
-      (k, v) => MapEntry(k, (v as List<dynamic>).map((e) => e.toString()).toList()),
+      (k, v) =>
+          MapEntry(k, (v as List<dynamic>).map((e) => e.toString()).toList()),
     );
   }
 
-  Future<List<String>> searchCities(String query, {Map<String, List<String>>? cache}) async {
-    final data = cache ?? await getStreets();
-    final q = query.trim().toLowerCase();
-    if (q.isEmpty) return data.keys.take(30).toList();
-    return data.keys.where((c) => c.toLowerCase().contains(q)).take(40).toList();
-  }
-
-  Future<List<String>> searchStreets(
-    String city,
-    String query, {
-    Map<String, List<String>>? cache,
-  }) async {
-    final data = cache ?? await getStreets();
-    final streets = data[city] ?? [];
-    final q = query.trim().toLowerCase();
-    if (q.isEmpty) return streets.take(40).toList();
-    return streets.where((s) => s.toLowerCase().contains(q)).take(40).toList();
-  }
-
   Future<List<String>> getHouses(String city, String street) async {
-    final map = await _postAjax({
-      'method': 'getHomeNum',
-      'data[0][name]': 'city',
-      'data[0][value]': city,
-      'data[1][name]': 'street',
-      'data[1][value]': street,
-      'data[2][name]': 'house_num',
-      'data[2][value]': '',
-      'data[3][name]': 'updateFact',
-      'data[3][value]': '${DateTime.now().millisecondsSinceEpoch ~/ 1000}',
-    });
+    final map = await _requestHouseData(city, street);
     if (map['result'] != true) {
       throw DtekApiException('Не вдалося завантажити номери будинків');
     }
     final data = map['data'] as Map<String, dynamic>? ?? {};
     final houses = data.keys.toList()..sort(_houseCompare);
     return houses;
+  }
+
+  Future<Map<String, dynamic>> _requestHouseData(
+    String city,
+    String street, [
+    String house = '',
+  ]) {
+    return _postAjax({
+      'method': 'getHomeNum',
+      'data[0][name]': 'city',
+      'data[0][value]': city,
+      'data[1][name]': 'street',
+      'data[1][value]': street,
+      'data[2][name]': 'house_num',
+      'data[2][value]': house,
+      'data[3][name]': 'updateFact',
+      'data[3][value]': '${DateTime.now().millisecondsSinceEpoch ~/ 1000}',
+    });
   }
 
   int _houseCompare(String a, String b) {
@@ -233,18 +240,7 @@ class DtekApiService {
     required String street,
     required String house,
   }) async {
-    final map = await _postAjax({
-      'method': 'getHomeNum',
-      'data[0][name]': 'city',
-      'data[0][value]': city,
-      'data[1][name]': 'street',
-      'data[1][value]': street,
-      'data[2][name]': 'house_num',
-      'data[2][value]': house,
-      'data[3][name]': 'updateFact',
-      'data[3][value]': '${DateTime.now().millisecondsSinceEpoch ~/ 1000}',
-    });
-
+    final map = await _requestHouseData(city, street, house);
     if (map['result'] != true) {
       throw DtekApiException('Не вдалося отримати графік');
     }
@@ -253,7 +249,8 @@ class DtekApiService {
     final housesData = map['data'] as Map<String, dynamic>? ?? {};
     final houseEntry = housesData[house] as Map<String, dynamic>?;
 
-    final groups = (houseEntry?['sub_type_reason'] as List<dynamic>?)
+    final groups =
+        (houseEntry?['sub_type_reason'] as List<dynamic>?)
             ?.map((e) => e.toString())
             .toList() ??
         <String>[];
@@ -279,9 +276,9 @@ class DtekApiService {
     final preset = map['preset'] as Map<String, dynamic>? ?? {};
     final timeZone = (preset['time_zone'] as Map<String, dynamic>?) ?? {};
 
-    final now = DateTime.now();
-    final todayDate = DateTime(now.year, now.month, now.day);
-    final tomorrowDate = todayDate.add(const Duration(days: 1));
+    final now = tz.TZDateTime.now(kyiv);
+    final todayDate = tz.TZDateTime(kyiv, now.year, now.month, now.day);
+    final tomorrowDate = tz.TZDateTime(kyiv, now.year, now.month, now.day + 1);
 
     final today = _parseDaySchedule(
       date: todayDate,
@@ -375,67 +372,43 @@ class DtekApiService {
   }) {
     final factData = fact['data'];
     final factUpdate = fact['update'] as String?;
-    final factTodayTs = fact['today'];
-
     Map<String, dynamic>? dayFactSlots;
-    if (factData is Map && factData.isNotEmpty && groups.isNotEmpty) {
-      final primary = groups.first;
-
-      if (isToday && factTodayTs != null) {
-        final groupMap = factData[factTodayTs.toString()] as Map<String, dynamic>?;
-        dayFactSlots = groupMap?[primary] as Map<String, dynamic>?;
-      }
-
-      if (dayFactSlots == null) {
-        for (final entry in factData.entries) {
-          final keyTs = int.tryParse(entry.key.toString());
-          if (keyTs == null) continue;
-          final keyDate =
-              DateTime.fromMillisecondsSinceEpoch(keyTs * 1000, isUtc: true)
-                  .toLocal();
-          if (keyDate.year == date.year &&
-              keyDate.month == date.month &&
-              keyDate.day == date.day) {
-            final groupMap = entry.value as Map<String, dynamic>?;
-            dayFactSlots = groupMap?[primary] as Map<String, dynamic>?;
-            break;
-          }
-        }
-      }
-
-      if (dayFactSlots == null && isTomorrow && factData.length >= 2) {
-        final todayKey = factTodayTs?.toString();
-        for (final entry in factData.entries) {
-          if (entry.key.toString() == todayKey) continue;
-          final groupMap = entry.value as Map<String, dynamic>?;
-          dayFactSlots = groupMap?[primary] as Map<String, dynamic>?;
-          if (dayFactSlots != null) break;
-        }
-      }
-
-      if (dayFactSlots == null && isToday && factData.length == 1) {
-        final only = factData.values.first;
-        if (only is Map) {
-          dayFactSlots = only[primary] as Map<String, dynamic>?;
+    if (factData is Map && groups.isNotEmpty) {
+      for (final entry in factData.entries) {
+        final seconds = int.tryParse(entry.key.toString());
+        if (seconds == null || entry.value is! Map) continue;
+        final day = tz.TZDateTime.fromMillisecondsSinceEpoch(
+          kyiv,
+          seconds * 1000,
+        );
+        if (day.year == date.year &&
+            day.month == date.month &&
+            day.day == date.day) {
+          dayFactSlots =
+              (entry.value as Map)[groups.first] as Map<String, dynamic>?;
+          break;
         }
       }
     }
 
-    if (dayFactSlots != null && dayFactSlots.isNotEmpty && timeZone.isNotEmpty) {
+    if (dayFactSlots != null &&
+        dayFactSlots.isNotEmpty &&
+        timeZone.isNotEmpty) {
       final slots = <TimeSlot>[];
       final sortedKeys = timeZone.keys.toList()
         ..sort((a, b) => int.parse(a).compareTo(int.parse(b)));
       for (final k in sortedKeys) {
         final tz = timeZone[k] as List<dynamic>;
-        final statusStr = dayFactSlots[k]?.toString() ??
-            dayFactSlots[int.tryParse(k)?.toString()]?.toString();
-        slots.add(TimeSlot(
-          index: int.parse(k),
-          label: tz[0].toString(),
-          start: tz[1].toString(),
-          end: tz[2].toString(),
-          status: SlotStatus.fromString(statusStr),
-        ));
+        final statusStr = dayFactSlots[k]?.toString();
+        slots.add(
+          TimeSlot(
+            index: int.parse(k),
+            label: tz[0].toString(),
+            start: tz[1].toString(),
+            end: tz[2].toString(),
+            status: SlotStatus.fromString(statusStr),
+          ),
+        );
       }
       return DaySchedule(
         date: date,
@@ -455,9 +428,5 @@ class DtekApiService {
       emptyMessage: emptyMessage,
       updatedAt: factUpdate,
     );
-  }
-
-  static String formatDateUk(DateTime d) {
-    return DateFormat('dd.MM.yyyy').format(d);
   }
 }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models/address.dart';
 import '../services/dtek_api_service.dart';
+import '../services/schedule_service.dart';
 import '../services/storage_service.dart';
 
 class AddAddressScreen extends StatefulWidget {
@@ -27,6 +28,7 @@ class _AddAddressScreenState extends State<AddAddressScreen> {
   List<String> _streetSuggestions = [];
   List<String> _houseSuggestions = [];
 
+  int _houseLookup = 0;
   bool _loadingHouses = false;
   bool _saving = false;
 
@@ -78,6 +80,7 @@ class _AddAddressScreenState extends State<AddAddressScreen> {
     setState(() {
       _citySuggestions = list;
       if (_city != null && _city != q) {
+        _invalidateHouseLookup();
         _city = null;
         _street = null;
         _house = null;
@@ -91,6 +94,7 @@ class _AddAddressScreenState extends State<AddAddressScreen> {
 
   void _selectCity(String city) {
     setState(() {
+      _invalidateHouseLookup();
       _city = city;
       _cityCtrl.text = city;
       _citySuggestions = [];
@@ -113,6 +117,7 @@ class _AddAddressScreenState extends State<AddAddressScreen> {
     setState(() {
       _streetSuggestions = list;
       if (_street != null && _street != q) {
+        _invalidateHouseLookup();
         _street = null;
         _house = null;
         _houseCtrl.clear();
@@ -122,6 +127,9 @@ class _AddAddressScreenState extends State<AddAddressScreen> {
   }
 
   Future<void> _selectStreet(String street) async {
+    final city = _city;
+    if (city == null) return;
+    final lookup = ++_houseLookup;
     setState(() {
       _street = street;
       _streetCtrl.text = street;
@@ -132,14 +140,14 @@ class _AddAddressScreenState extends State<AddAddressScreen> {
       _loadingHouses = true;
     });
     try {
-      final houses = await _api.getHouses(_city!, street);
-      if (!mounted) return;
+      final houses = await _api.getHouses(city, street);
+      if (!mounted || lookup != _houseLookup) return;
       setState(() {
         _houseSuggestions = houses;
         _loadingHouses = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || lookup != _houseLookup) return;
       setState(() => _loadingHouses = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Помилка завантаження будинків: $e')),
@@ -147,10 +155,9 @@ class _AddAddressScreenState extends State<AddAddressScreen> {
     }
   }
 
-  void _onHouseChanged(String q) {
-    // filter already loaded list
-    if (_street == null) return;
-    // keep full list in _houseSuggestions as master; filter locally
+  void _invalidateHouseLookup() {
+    _houseLookup++;
+    _loadingHouses = false;
   }
 
   void _selectHouse(String house) {
@@ -161,7 +168,10 @@ class _AddAddressScreenState extends State<AddAddressScreen> {
   }
 
   Future<void> _save() async {
-    if (_city == null || _street == null || _house == null) {
+    final city = _city;
+    final street = _street;
+    final house = _house;
+    if (city == null || street == null || house == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Оберіть місто, вулицю та будинок')),
       );
@@ -169,20 +179,25 @@ class _AddAddressScreenState extends State<AddAddressScreen> {
     }
     setState(() => _saving = true);
     try {
-      // Fetch once to resolve group
+      final startedAt = DateTime.now();
       final result = await _api.fetchSchedule(
-        city: _city!,
-        street: _street!,
-        house: _house!,
+        city: city,
+        street: street,
+        house: house,
       );
       final address = SavedAddress(
-        city: _city!,
-        street: _street!,
-        house: _house!,
+        city: city,
+        street: street,
+        house: house,
         group: result.primaryGroup,
         groups: result.groups,
       );
-      await _storage.addAddress(address);
+      final saved = await _storage.addAddress(address);
+      await ScheduleService.instance.publish(
+        saved,
+        result,
+        startedAt: startedAt,
+      );
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } catch (e) {

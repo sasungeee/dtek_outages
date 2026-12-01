@@ -3,14 +3,11 @@ import 'package:flutter/services.dart';
 import 'package:intl/date_symbol_data_local.dart';
 
 import 'screens/home_screen.dart';
-import 'services/notification_service.dart';
+import 'services/schedule_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await initializeDateFormatting('uk');
-
-  // Ініціалізація сповіщень
-  await NotificationService().init();
 
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(statusBarColor: Colors.transparent),
@@ -18,67 +15,47 @@ Future<void> main() async {
   runApp(const DtekOutagesApp());
 }
 
+@pragma('vm:entry-point')
+Future<void> refreshSchedules() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await ScheduleService.runBackgroundJob();
+}
+
 class DtekOutagesApp extends StatelessWidget {
   const DtekOutagesApp({super.key});
 
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = ColorScheme.fromSeed(
-      seedColor: const Color(0xFF1B5E20), // green, energy vibe
-      brightness: Brightness.light,
+  ThemeData _theme(Brightness brightness) {
+    final colors = ColorScheme.fromSeed(
+      seedColor: const Color(0xFFFFD500),
+      brightness: brightness,
     );
-    final darkScheme = ColorScheme.fromSeed(
-      seedColor: const Color(0xFF1B5E20),
-      brightness: Brightness.dark,
-    );
-
-    return MaterialApp(
-      title: 'ДТЕК Відключення',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: colorScheme,
-        useMaterial3: true,
-        appBarTheme: AppBarTheme(
-          centerTitle: false,
-          backgroundColor: colorScheme.surface,
-          foregroundColor: colorScheme.onSurface,
-          elevation: 0,
-          scrolledUnderElevation: 1,
-        ),
-        cardTheme: CardThemeData(
-          elevation: 0,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
-        ),
-        inputDecorationTheme: InputDecorationTheme(
-          filled: true,
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-        ),
+    return ThemeData(
+      colorScheme: colors,
+      appBarTheme: AppBarTheme(
+        centerTitle: false,
+        backgroundColor: colors.surface,
+        foregroundColor: colors.onSurface,
+        elevation: 0,
+        scrolledUnderElevation: 1,
       ),
-      darkTheme: ThemeData(
-        colorScheme: darkScheme,
-        useMaterial3: true,
-        appBarTheme: AppBarTheme(
-          centerTitle: false,
-          backgroundColor: darkScheme.surface,
-          foregroundColor: darkScheme.onSurface,
-          elevation: 0,
-          scrolledUnderElevation: 1,
-        ),
-        cardTheme: CardThemeData(
-          elevation: 0,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
-        ),
-        inputDecorationTheme: InputDecorationTheme(
-          filled: true,
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-        ),
+      cardTheme: CardThemeData(
+        elevation: 0,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
-      themeMode: ThemeMode.system,
-      home: const HomeScreen(),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+      ),
     );
   }
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'ДТЕК Відключення',
+    debugShowCheckedModeBanner: false,
+    theme: _theme(Brightness.light),
+    darkTheme: _theme(Brightness.dark),
+    themeMode: ThemeMode.system,
+    home: const HomeScreen(),
+  );
 }

@@ -2,8 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models/address.dart';
 import '../models/schedule.dart';
-import '../services/dtek_api_service.dart';
-import '../services/pinned_schedule_service.dart';
+import '../services/schedule_service.dart';
 import '../widgets/schedule_timeline.dart';
 import '../widgets/status_banner.dart';
 
@@ -17,8 +16,6 @@ class AddressDetailScreen extends StatefulWidget {
 }
 
 class _AddressDetailScreenState extends State<AddressDetailScreen> {
-  final _api = DtekApiService();
-
   AddressScheduleResult? _result;
   bool _loading = true;
   String? _error;
@@ -35,19 +32,12 @@ class _AddressDetailScreenState extends State<AddressDetailScreen> {
       _error = null;
     });
     try {
-      final result = await _api.fetchSchedule(
-        city: widget.address.city,
-        street: widget.address.street,
-        house: widget.address.house,
-      );
+      final result = await ScheduleService.instance.refresh(widget.address);
       if (!mounted) return;
       setState(() {
         _result = result;
         _loading = false;
       });
-
-      // Notifications and widget belong only to the pinned address.
-      await PinnedScheduleService.publish(widget.address, result);
     } catch (e) {
       if (!mounted) return;
       setState(() {

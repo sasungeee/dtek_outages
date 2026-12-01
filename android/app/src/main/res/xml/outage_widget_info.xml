@@ -2,7 +2,11 @@
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:minWidth="250dp"
     android:minHeight="150dp"
+    android:minResizeWidth="155dp"
+    android:minResizeHeight="75dp"
+    android:configure="ua.dtek.dtek_outages.OutageWidgetConfigActivity"
+    android:widgetFeatures="reconfigurable"
     android:initialLayout="@layout/outage_widget"
     android:resizeMode="horizontal|vertical"
     android:widgetCategory="home_screen"
-    android:updatePeriodMillis="1800000" />
+    android:updatePeriodMillis="0" />
